@@ -35,6 +35,10 @@ readme = "README.rst"
 user-submit = [
     "pyasn1"
 ]
+signed-renewal = [
+    "cryptography >= 3.2",
+    "pyasn1"
+]
 
 [project.urls]
 "Homepage" = "https://github.com/openSUSE/cepces"
