@@ -135,7 +135,9 @@ Submits a new certificate signing request (CSR) to the CA.
 - `CERTMONGER_CSR`: The PEM-encoded CSR
 
 **Optional environment variables:**
-- `CERTMONGER_CERTIFICATE`: If present, indicates this is a renewal request
+- `CERTMONGER_CERTIFICATE`: If present, indicates this is a renewal request.
+  With `renewal_key_file` configured, it is sent as a signed renewal request
+  (see [Signed Renewals](#signed-renewals)).
 
 **Output:**
 - On success: The issued certificate in PEM format
@@ -145,6 +147,8 @@ Submits a new certificate signing request (CSR) to the CA.
 - `ISSUED` (0): Certificate was issued immediately
 - `WAITMORE` (5): Request is pending, poll later using the cookie
 - `REJECTED` (2): Request was rejected by the CA
+- `UNDERCONFIGURED` (4): No enrollment endpoint, or `renewal_key_file`
+  cannot be used
 
 ### POLL
 
@@ -257,6 +261,48 @@ Request ID 'MachineCertificate':
         auto-renew: yes
 ```
 
+## Signed Renewals
+
+AD CS identifies a renewal by a CMS signed with the key of the certificate
+being renewed, which carries a PKCS#10 request with that certificate in the
+renewal attribute (MS-WCCE 3.1.1.4.3.2.1). Without it, a renewal is processed
+as a new request:
+
+- Renewal-only CES endpoints (key-based renewal) reject the request.
+- On templates that require CA manager approval, every renewal waits for a new
+  approval. If the template accepts a valid existing certificate for
+  re-enrollment, a signed renewal is issued without one.
+
+certmonger does not pass private keys to helpers, so cepces signs with a key
+file you configure: `renewal_key_file` in the `[global]` section, or
+`--renewal-key-file` on the helper command line. This needs the
+`signed-renewal` extra (`pip install .[signed-renewal]`, which adds `pyasn1`).
+Use one certmonger CA per certificate, since each needs its own key:
+
+```bash
+getcert add-ca -c cepces-web \
+  -e '/usr/libexec/certmonger/cepces-submit --server=ca.example.com --renewal-key-file=/etc/pki/tls/private/web.key'
+getcert request -c cepces-web -T WebServer \
+  -k /etc/pki/tls/private/web.key -f /etc/pki/tls/certs/web.crt
+```
+
+Limitations:
+
+- The key must be an unencrypted PEM file with an RSA or EC key. Keys in NSS
+  databases or on tokens are not supported.
+- The request is sent as a new request, as without this option, when the key
+  does not belong to the certificate being renewed, or when certmonger
+  generated a new key for it (rekey). A renewal request must then be signed
+  with the new key, which certmonger does not make available to the helper. A
+  normal CES processes the new request as a new enrollment; a renewal-only CES
+  rejects it.
+
+SELinux: cepces-submit runs in certmonger's domain (`certmonger_t`), which can
+read keys labelled `cert_t`, such as those in `/etc/pki/tls/private`. For keys
+in other locations, label the directory first, for example
+`semanage fcontext -a -t cert_t '/srv/keys(/.*)?' && restorecon -R /srv/keys`.
+Otherwise SELinux blocks the read and the helper reports `UNDERCONFIGURED`.
+
 ## Configuration
 
 cepces reads its configuration from:
@@ -283,6 +329,7 @@ The `cepces-submit` helper accepts the following command line options:
 | `--principals=LIST` | Comma-separated list of Kerberos principals to try |
 | `--poll_interval=SECS` | Time in seconds before re-checking if the certificate has been issued |
 | `--openssl-ciphers=STRING` | OpenSSL cipher string for HTTPS connections |
+| `--renewal-key-file=PATH` | Key of the certificate being renewed, to send signed renewal requests (see [Signed Renewals](#signed-renewals)) |
 | `--install` | Installation mode: handle authentication errors gracefully (for use in RPM scriptlets) |
 
 ## Troubleshooting
