@@ -72,6 +72,9 @@ extracted directory:
 
     # pip3 install .[user-submit]
 
+Add the ``signed-renewal`` extra to send signed renewal requests to AD CS (see
+`doc/CERTMONGER.md`_).
+
 Configuration
 =============
 

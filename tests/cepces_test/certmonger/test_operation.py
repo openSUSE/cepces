@@ -19,13 +19,18 @@ from unittest.mock import Mock, patch
 from xml.etree import ElementTree
 from cepces import __title__, __version__
 from cepces.certmonger.core import Result as CertmongerResult
+from cepces.core import RenewalConfigurationError
 import cepces.certmonger.operation as CertmongerOperations
 from cepces.xcep.types import GetPoliciesResponse
 from cepces.wstep.types import SecurityTokenResponseCollection
 from cryptography import x509
 from cryptography.hazmat.backends import default_backend
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 import io
+import os
+import pytest
 import requests.exceptions
 
 
@@ -704,3 +709,73 @@ def test_operations_without_service_work_with_none() -> None:
     result6 = op_roots()
     assert result6 == CertmongerResult.DEFAULT
     assert out6.getvalue() == ""
+
+
+def _submit_with(
+    environment: dict[str, str], error: Exception | None = None
+) -> tuple[Mock, CertmongerResult, str]:
+    """Run Submit with a fresh CSR and ``environment``.
+
+    ``error`` is raised by the mocked service request, if given. Returns the
+    mocked service, the result and what Submit printed for certmonger.
+    """
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    csr = (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(
+            x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "host.test")])
+        )
+        .sign(key, hashes.SHA256())
+    )
+    csr_pem = csr.public_bytes(serialization.Encoding.PEM).decode()
+
+    mock_service = Mock()
+    mock_service.request.return_value = Mock(token=None)
+    mock_service.request.side_effect = error
+    with patch.dict(
+        os.environ, {"CERTMONGER_CSR": csr_pem, **environment}, clear=True
+    ):
+        out = io.StringIO()
+        operation = CertmongerOperations.Submit(mock_service, out=out)
+        result = operation()
+
+    return mock_service, result, out.getvalue()
+
+
+@pytest.mark.parametrize("renewal", [True, False])
+def test_submit_passes_certificate_being_renewed(renewal: bool) -> None:
+    """Submit hands CERTMONGER_CERTIFICATE to the service as renewal_of."""
+    environment = (
+        {"CERTMONGER_CERTIFICATE": ISSUED_CERT_PEM} if renewal else {}
+    )
+
+    mock_service, _result, _out = _submit_with(environment)
+
+    kwargs = mock_service.request.call_args.kwargs
+    assert kwargs["renew"] is renewal
+    if renewal:
+        assert kwargs["renewal_of"] == x509.load_pem_x509_certificate(
+            ISSUED_CERT_PEM.encode()
+        )
+    else:
+        assert kwargs["renewal_of"] is None
+
+
+def test_submit_unparseable_certificate_sends_new_request() -> None:
+    """An unparseable CERTMONGER_CERTIFICATE does not block the request."""
+    mock_service, _result, _out = _submit_with(
+        {"CERTMONGER_CERTIFICATE": "not a certificate"}
+    )
+
+    assert mock_service.request.call_args.kwargs["renewal_of"] is None
+
+
+def test_submit_returns_underconfigured_on_renewal_key_error() -> None:
+    """An unusable renewal key is reported as UNDERCONFIGURED."""
+    _mock_service, result, out = _submit_with(
+        {"CERTMONGER_CERTIFICATE": ISSUED_CERT_PEM},
+        RenewalConfigurationError("Cannot load the renewal key"),
+    )
+
+    assert result == CertmongerResult.UNDERCONFIGURED
+    assert "Cannot load the renewal key" in out

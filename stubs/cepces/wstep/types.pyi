@@ -41,7 +41,7 @@ class SecurityTokenRequest(XMLNode):
     token: str
 
     @staticmethod
-    def create() -> Element: ...
+    def create(value_type: str = ...) -> Element: ...
 
 class SecurityTokenResponse(XMLNode):
     """WS-Trust RequestSecurityTokenResponse (RSTR) from the server."""

@@ -70,6 +70,21 @@ poll_interval=3600
 # Default: <not defined>
 #display=:0
 
+# PEM private key of the certificate being renewed. When set, renewals are
+# sent as signed renewal requests (CMS signed with this key), which AD CS
+# requires on renewal-only CES endpoints (key-based renewal). On templates that
+# require CA manager approval and accept a valid existing certificate for
+# re-enrollment, the CA then issues renewals without a new approval.
+#
+# The key must be unencrypted, RSA or EC, and belong to the certificate being
+# renewed. When the key belongs to another certificate, or the request uses a
+# new key (rekey), it is sent as a new request, as before. Since this
+# is a single key, use a separate certmonger CA (with --renewal-key-file) for
+# each certificate. Requires pyasn1.
+#
+# Default: <not defined>
+#renewal_key_file=/etc/pki/tls/private/host.key
+
 [user]
 # Key file path for the user cert auto rollout and monitoring script.
 #

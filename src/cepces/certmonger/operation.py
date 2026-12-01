@@ -33,7 +33,7 @@ from cryptography.x509.oid import NameOID
 import requests
 from cepces import __title__, __version__
 from cepces import Base
-from cepces.core import PartialChainError
+from cepces.core import PartialChainError, RenewalConfigurationError
 from cepces.certmonger.core import MissingEnvironmentVariable
 from cepces.certmonger.core import Result as CertmongerResult
 from cepces.soap.service import SOAPFault
@@ -133,7 +133,13 @@ class Submit(Operation):
             result = service.request(
                 csr,
                 renew=self._vars["CERTMONGER_CERTIFICATE"] is not None,
+                renewal_of=self._renewal_of(),
             )
+        except RenewalConfigurationError as error:
+            self._logger.error("%s", error)
+            print(error, file=self._out)
+
+            return CertmongerResult.UNDERCONFIGURED
         except SOAPFault as error:
             print(error, file=self._out)
 
@@ -173,6 +179,24 @@ class Submit(Operation):
         )
 
         return CertmongerResult.WAITMORE
+
+    def _renewal_of(self) -> x509.Certificate | None:
+        """Return the certificate being renewed, if certmonger passed one."""
+        certificate = self._vars["CERTMONGER_CERTIFICATE"]
+        if not certificate:
+            return None
+
+        try:
+            return x509.load_pem_x509_certificate(
+                certificate.encode(), default_backend()
+            )
+        except ValueError as error:
+            self._logger.warning(
+                "Cannot parse CERTMONGER_CERTIFICATE, sending a new request: "
+                "%s",
+                error,
+            )
+            return None
 
 
 class Poll(Operation):

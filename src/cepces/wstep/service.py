@@ -18,6 +18,7 @@
 # pylint: disable=protected-access
 """Module for WSTEP SOAP service logic."""
 
+from base64 import b64encode
 from typing import Any
 from xml.etree import ElementTree
 import uuid
@@ -25,7 +26,7 @@ import re
 from cepces import Base
 from cepces.soap.service import Service as SOAPService
 from cepces.soap.types import Envelope
-from cepces.wstep import QUERY_REQUEST_TYPE, NS_ENROLLMENT
+from cepces.wstep import QUERY_REQUEST_TYPE, NS_ENROLLMENT, PKCS7_VALUE_TYPE
 from cepces.wstep.types import SecurityTokenRequest
 from cepces.wstep.types import SecurityTokenResponseCollection
 
@@ -107,7 +108,20 @@ class Service(SOAPService):
         token = SecurityTokenRequest()
         token.token = match.group(1)
 
-        envelope = self._get_envelope(token)
+        return self._issue(token)
+
+    def request_renewal(self, renewal: bytes) -> list["Response"]:
+        """Request a certificate using a signed renewal (DER CMS)."""
+        token = SecurityTokenRequest(
+            SecurityTokenRequest.create(PKCS7_VALUE_TYPE)
+        )
+        token.token = b64encode(renewal).decode("ascii")
+
+        return self._issue(token)
+
+    def _issue(self, request: SecurityTokenRequest) -> list["Response"]:
+        """Send an Issue request and return the curated responses."""
+        envelope = self._get_envelope(request)
         response = self.send(envelope)
 
         # body is guaranteed by send(), payload is required by WSTEP protocol

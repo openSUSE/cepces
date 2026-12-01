@@ -15,21 +15,28 @@
 # You should have received a copy of the GNU General Public License
 # along with cepces.  If not, see <http://www.gnu.org/licenses/>.
 #
+import base64
 import datetime
 import unittest
 import logging
+from pathlib import Path
 from xml.etree import ElementTree
 from unittest.mock import Mock, patch, PropertyMock
+import pytest
 import requests.exceptions
 from cryptography import x509
 from cryptography.hazmat.backends import default_backend
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.serialization import pkcs7
 from cryptography.x509.oid import AuthorityInformationAccessOID, NameOID
 from cepces import Base
-from cepces.core import Service
+from cepces.core import RenewalConfigurationError, Service
 from cepces.soap import auth as SOAPAuth
 from cepces.soap.service import SOAPFault
+from cepces.soap.types import Envelope
+from cepces.wstep import NS_WST_SECEXT, PKCS7_VALUE_TYPE
+from cepces.wstep.service import Service as WSTEPService
 from cepces.xcep.types import GetPoliciesResponse
 
 # GetPoliciesResponse with nil policies and CAs (no enrollment available)
@@ -687,3 +694,156 @@ def test_request_cep_no_endpoints_returns_none():
         result = service._request_cep(Mock())
 
     assert result is None
+
+
+def _renewal_material(
+    tmp_path: Path,
+) -> tuple[rsa.RSAPrivateKey, x509.Certificate, str]:
+    """Return a key, a certificate for it, and the key's PEM file path."""
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "host.test")])
+    start = datetime.datetime(2026, 1, 1)
+    certificate = (
+        x509.CertificateBuilder()
+        .subject_name(name)
+        .issuer_name(name)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(start)
+        .not_valid_after(start + datetime.timedelta(days=30))
+        .sign(key, hashes.SHA256())
+    )
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    path = tmp_path / "key.pem"
+    path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return key, certificate, str(path)
+
+
+def _renewal_csr(key: rsa.RSAPrivateKey) -> x509.CertificateSigningRequest:
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "host.test")])
+    return (
+        x509.CertificateSigningRequestBuilder()
+        .subject_name(name)
+        .sign(key, hashes.SHA256())
+    )
+
+
+def _sent_renewal_request(
+    renewal_key_file: str | None,
+    csr: x509.CertificateSigningRequest,
+    renewal_of: x509.Certificate | None,
+) -> bytes | None:
+    """Return the signed renewal request that Service.request sends."""
+    service, mock_config = _make_service_for_failover()
+    mock_config.renewal_key_file = renewal_key_file
+
+    with patch.object(service, "_request_cep") as mock_request_cep:
+        service.request(csr, renewal_of=renewal_of)
+
+    # renewal_of implies renew, which keeps renewal-only endpoints eligible.
+    assert mock_request_cep.call_args.args[1] is (renewal_of is not None)
+    return mock_request_cep.call_args.kwargs["renewal_request"]
+
+
+def test_request_signs_renewal_with_matching_key(tmp_path: Path):
+    """A renewal is signed when the key matches the certificate and CSR."""
+    key, certificate, path = _renewal_material(tmp_path)
+
+    renewal_request = _sent_renewal_request(
+        path, _renewal_csr(key), certificate
+    )
+
+    assert renewal_request is not None
+    certificates = pkcs7.load_der_pkcs7_certificates(renewal_request)
+    assert certificates == [certificate]
+
+
+@pytest.mark.parametrize(
+    ("configured", "renewal"),
+    [(False, True), (True, False)],
+    ids=["renewal_key_file unset", "new enrollment"],
+)
+def test_request_is_sent_as_before(
+    tmp_path: Path, configured: bool, renewal: bool
+):
+    """Without renewal_key_file, or for a new enrollment, nothing changes."""
+    key, certificate, path = _renewal_material(tmp_path)
+
+    renewal_request = _sent_renewal_request(
+        path if configured else None,
+        _renewal_csr(key),
+        certificate if renewal else None,
+    )
+
+    assert renewal_request is None
+
+
+def test_request_with_key_of_another_certificate_is_new_request(
+    tmp_path: Path,
+):
+    """A key that does not belong to the certificate is not used."""
+    _key, certificate, _path = _renewal_material(tmp_path / "a")
+    other_key, _other, other_path = _renewal_material(tmp_path / "b")
+
+    renewal_request = _sent_renewal_request(
+        other_path, _renewal_csr(other_key), certificate
+    )
+
+    assert renewal_request is None
+
+
+def test_request_rekey_is_new_request(tmp_path: Path):
+    """On rekey the CSR has a new key, so a new request is sent."""
+    _key, certificate, path = _renewal_material(tmp_path)
+    new_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+    renewal_request = _sent_renewal_request(
+        path, _renewal_csr(new_key), certificate
+    )
+
+    assert renewal_request is None
+
+
+def test_request_with_unreadable_renewal_key_raises(tmp_path: Path):
+    """An unusable renewal key is a configuration error."""
+    key, certificate, _path = _renewal_material(tmp_path)
+
+    with pytest.raises(RenewalConfigurationError):
+        _sent_renewal_request(
+            str(tmp_path / "missing.pem"), _renewal_csr(key), certificate
+        )
+
+
+def test_request_ces_sends_renewal_request_as_pkcs7_token():
+    """A renewal request goes on the wire as a base64 PKCS#7 token."""
+    mock_config = Mock()
+    mock_config.endpoint_type = "Enrollment"
+    mock_config.endpoint = "https://ces.example.com/CES"
+    mock_config.cas = True
+    mock_config.openssl_ciphers = None
+    with patch("cepces.core.create_session"):
+        service = Service(mock_config)
+
+    sent: list[Envelope] = []
+
+    def capture(_service: WSTEPService, envelope: Envelope) -> Envelope:
+        sent.append(envelope)
+        raise requests.exceptions.ConnectionError("not sent")
+
+    with patch.object(WSTEPService, "send", autospec=True) as mock_send:
+        mock_send.side_effect = capture
+        with pytest.raises(requests.exceptions.ConnectionError):
+            service._request_ces(Mock(), b"renewal request")
+
+    assert sent[0].element is not None
+    token = sent[0].element.find(f".//{{{NS_WST_SECEXT}}}BinarySecurityToken")
+    assert token is not None
+    assert token.get("ValueType") == PKCS7_VALUE_TYPE
+    assert token.text is not None
+    assert base64.b64decode(token.text) == b"renewal request"

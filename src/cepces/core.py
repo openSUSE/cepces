@@ -49,6 +49,10 @@ class PartialChainError(RuntimeError):
         return self._result
 
 
+class RenewalConfigurationError(RuntimeError):
+    """Error raised when the configured renewal key cannot be used."""
+
+
 class Service(Base):
     """Main service."""
 
@@ -223,12 +227,20 @@ class Service(Base):
         return list(reversed(self._resolve_chain(data)))
 
     def _request_ces(
-        self, csr: x509.CertificateSigningRequest
+        self,
+        csr: x509.CertificateSigningRequest,
+        renewal_request: bytes | None = None,
     ) -> "WSTEPService.Response | None":
-        """Request a certificate with a CSR from a CES endpoint."""
-        csr_bytes = csr.public_bytes(serialization.Encoding.PEM)
-        csr_raw = csr_bytes.decode("utf-8").strip()
-        response = self._ces.request(csr_raw)
+        """Request a certificate from a CES endpoint.
+
+        The signed renewal request is sent instead of the CSR when given.
+        """
+        if renewal_request is not None:
+            response = self._ces.request_renewal(renewal_request)
+        else:
+            csr_bytes = csr.public_bytes(serialization.Encoding.PEM)
+            csr_raw = csr_bytes.decode("utf-8").strip()
+            response = self._ces.request(csr_raw)
 
         # There should only be one response, as we only send one request.
         if response:
@@ -244,9 +256,15 @@ class Service(Base):
         return None
 
     def _request_cep(
-        self, csr: x509.CertificateSigningRequest, renew: bool = False
+        self,
+        csr: x509.CertificateSigningRequest,
+        renew: bool = False,
+        renewal_request: bytes | None = None,
     ) -> "WSTEPService.Response | None":
-        """Request a certificate with a CSR through a CEP endpoint."""
+        """Request a certificate with a CSR through a CEP endpoint.
+
+        The signed renewal request is sent instead of the CSR when given.
+        """
         candidates = [
             ep
             for ep in (self.endpoints or [])
@@ -267,7 +285,7 @@ class Service(Base):
                 openssl_ciphers=self._config.openssl_ciphers,
             )
             try:
-                return self._request_ces(csr)
+                return self._request_ces(csr, renewal_request)
             except requests.exceptions.RequestException as e:
                 last_error = e
                 self._logger.warning(
@@ -278,13 +296,72 @@ class Service(Base):
         raise last_error
 
     def request(
-        self, csr: x509.CertificateSigningRequest, renew: bool = False
+        self,
+        csr: x509.CertificateSigningRequest,
+        renew: bool = False,
+        renewal_of: x509.Certificate | None = None,
     ) -> "WSTEPService.Response | None":
-        """Request a certificate with a CSR."""
+        """Request a certificate with a CSR.
+
+        ``renewal_of`` is the certificate being renewed, and implies ``renew``.
+        When a renewal key is configured and belongs to both that certificate
+        and the CSR, the request is sent as a renewal signed with that key.
+        Otherwise it is sent as a new request, as before.
+
+        :raise RenewalConfigurationError: if the renewal key cannot be used.
+        """
+        renewal_request = None
+        if renewal_of is not None:
+            renew = True
+            renewal_request = self._signed_renewal(csr, renewal_of)
+
         if self._xcep:
-            return self._request_cep(csr, renew)
+            return self._request_cep(
+                csr, renew, renewal_request=renewal_request
+            )
         else:
-            return self._request_ces(csr)
+            return self._request_ces(csr, renewal_request)
+
+    def _signed_renewal(
+        self,
+        csr: x509.CertificateSigningRequest,
+        certificate: x509.Certificate,
+    ) -> bytes | None:
+        """Return the renewal request, or None to send a new request."""
+        path = self._config.renewal_key_file
+        if path is None:
+            return None
+
+        try:
+            from cepces import renewal
+        except ImportError as error:
+            raise RenewalConfigurationError(
+                "renewal_key_file requires pyasn1 and cryptography >= 3.2: "
+                f"{error}"
+            ) from error
+
+        try:
+            key = renewal.load_renewal_key(path)
+        except ValueError as error:
+            raise RenewalConfigurationError(str(error)) from error
+
+        if not renewal.same_public_key(key, certificate):
+            self._logger.warning(
+                "The renewal key %s does not belong to the certificate being "
+                "renewed. Sending a new request instead.",
+                path,
+            )
+            return None
+
+        # On rekey, certmonger signs the CSR with a new key that cepces
+        # cannot access, so the renewal attribute cannot be added to it.
+        if not renewal.same_public_key(key, csr):
+            self._logger.warning(
+                "The request uses a new key. Sending a new request instead.",
+            )
+            return None
+
+        return renewal.sign_renewal(csr, certificate, key)
 
     def poll(
         self, request_id: int, uri: str

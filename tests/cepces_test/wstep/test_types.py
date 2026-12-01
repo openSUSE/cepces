@@ -27,6 +27,7 @@ from cepces.wstep import NS_WST, NS_WST_SECEXT, NS_WST_UTILITY, NS_ENROLLMENT
 from cepces.wstep import (
     TOKEN_TYPE,
     VALUE_TYPE,
+    PKCS7_VALUE_TYPE,
     ENCODING_TYPE,
     ISSUE_REQUEST_TYPE,
 )
@@ -74,6 +75,18 @@ class TestSecurityTokenRequestCreate:
         value_type = token.get("ValueType")
         assert value_type is not None, "ValueType attribute is missing"
         assert value_type == VALUE_TYPE
+
+    def test_binary_security_token_value_type_for_renewal(self):
+        """A signed renewal is sent with the PKCS#7 ValueType."""
+        element = SecurityTokenRequest.create(PKCS7_VALUE_TYPE)
+
+        token = element.find(f"{{{NS_WST_SECEXT}}}BinarySecurityToken")
+        assert token is not None
+        assert token.get("ValueType") == PKCS7_VALUE_TYPE
+
+        request_type = element.find(f"{{{NS_WST}}}RequestType")
+        assert request_type is not None
+        assert request_type.text == ISSUE_REQUEST_TYPE
 
     def test_binary_security_token_has_encoding_type(self):
         """BinarySecurityToken must have EncodingType attribute.

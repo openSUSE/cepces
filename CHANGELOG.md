@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Signed renewal requests: with the new `renewal_key_file` option (or
+  `cepces-submit --renewal-key-file`), renewals are sent as a CMS signed with
+  the key of the certificate being renewed, as AD CS expects (MS-WCCE
+  3.1.1.4.3.2.1). This makes key-based renewal through renewal-only CES
+  endpoints work. On templates that require CA manager approval and accept a
+  valid existing certificate for re-enrollment, the CA then issues renewals
+  without a new approval (#115). Requires `pyasn1` (extra `signed-renewal`).
+
 ## [0.5.0] - 2026-06-30
 
 ### Added

@@ -19,6 +19,14 @@ to request and receive X.509 certificates from an AD CS server.
 
 - **Specification**: [MS-WSTEP](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-wstep/4766a85d-0d18-4fa1-a51f-e5cb98b752ea)
 
+## MS-WCCE: Windows Client Certificate Enrollment Protocol
+
+The Windows Client Certificate Enrollment Protocol (MS-WCCE) defines the
+certificate request formats. cepces uses its renewal request (CMS with a
+PKCS#10 request) for signed renewals.
+
+- **Renewal request**: [MS-WCCE 3.1.1.4.3.2.1](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-wcce/aaece8de-0e59-453e-8697-f39e8295bdac)
+
 ## Related Protocols
 
 ### MS-CERSOD: Certificate Services Protocols Overview

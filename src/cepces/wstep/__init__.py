@@ -40,6 +40,10 @@ QUERY_REQUEST_TYPE = (
 VALUE_TYPE = (
     "http://schemas.microsoft.com/windows/pki/2009/01/enrollment#PKCS10"
 )
+PKCS7_VALUE_TYPE = (
+    "http://docs.oasis-open.org/wss/2004/01/"
+    "oasis-200401-wss-wssecurity-secext-1.0.xsd#PKCS7"
+)
 ENCODING_TYPE = (
     "http://docs.oasis-open.org/wss/2004/01/"
     "oasis-200401-wss-wssecurity-secext-1.0.xsd#base64binary"
