@@ -80,6 +80,7 @@ class Configuration(Base):
         poll_interval: str | None,
         openssl_ciphers: str | None,
         display: str | None = None,
+        renewal_key_file: str | None = None,
     ) -> None:
         super().__init__()
 
@@ -91,6 +92,7 @@ class Configuration(Base):
         self._poll_interval = poll_interval
         self._openssl_ciphers = openssl_ciphers
         self._display = display
+        self._renewal_key_file = renewal_key_file
 
     @property
     def parser(self):
@@ -126,6 +128,11 @@ class Configuration(Base):
     def openssl_ciphers(self):
         """Return the openssl cipher string."""
         return self._openssl_ciphers
+
+    @property
+    def renewal_key_file(self) -> str | None:
+        """Return the key used to sign renewals, if any."""
+        return self._renewal_key_file
 
     @property
     def display(self):
@@ -321,6 +328,7 @@ class Configuration(Base):
         poll_interval = section.get("poll_interval")
         openssl_ciphers = section.get("openssl_ciphers")
         display = section.get("display", None)
+        renewal_key_file = section.get("renewal_key_file", "")
 
         # Warn if deprecated openssl_seclevel is still set
         if "openssl_seclevel" in section:
@@ -333,6 +341,10 @@ class Configuration(Base):
         if cas == "":
             cas = False
 
+        renewal_key_path = (
+            os.path.expanduser(renewal_key_file) if renewal_key_file else None
+        )
+
         return Configuration(
             parser,
             endpoint,
@@ -342,4 +354,5 @@ class Configuration(Base):
             poll_interval,
             openssl_ciphers,
             display,
+            renewal_key_path,
         )

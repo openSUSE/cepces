@@ -111,6 +111,8 @@ if __name__ == '__main__':
         help='Installation mode: handle authentication errors gracefully')
     parser.add_argument('--endpoint',
         help='Full CEP endpoint URL (overrides default composition)')
+    parser.add_argument('--renewal-key-file',
+        help='PEM key of the certificate being renewed, to sign renewals')
     args = parser.parse_args()
     g_overrides = {}
     if (args.server is not None) or (args.endpoint is not None) :
@@ -131,6 +133,8 @@ if __name__ == '__main__':
         g_overrides['poll_interval'] = args.poll_interval
     if args.openssl_ciphers is not None:
         g_overrides['openssl_ciphers'] = args.openssl_ciphers
+    if args.renewal_key_file is not None:
+        g_overrides['renewal_key_file'] = args.renewal_key_file
     k_overrides = {}
     if args.keytab is not None:
         k_overrides['keytab'] = args.keytab
