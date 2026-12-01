@@ -125,11 +125,15 @@ class SecurityTokenRequest(XMLNode):
     )
 
     @staticmethod
-    def create() -> Element:
+    def create(value_type: str = VALUE_TYPE) -> Element:
         """Create a new RequestSecurityToken XML element.
 
         Constructs a wst:RequestSecurityToken element with the required child
         elements for submitting a certificate signing request via MS-WSTEP.
+
+        Args:
+            value_type: The BinarySecurityToken ValueType. Defaults to a
+                PKCS#10 request; use PKCS7_VALUE_TYPE for a signed renewal.
 
         Returns:
             Element: A new RequestSecurityToken XML element with TokenType,
@@ -154,8 +158,9 @@ class SecurityTokenRequest(XMLNode):
 
         # ValueType attribute (WS-Security Section 6.3):
         # Indicates the type of security token. For certificate enrollment,
-        # this is a PKCS#10 Certificate Signing Request (CSR).
-        token.set(QName("ValueType"), VALUE_TYPE)  # type: ignore[arg-type]  # noqa: E501
+        # this is a PKCS#10 Certificate Signing Request (CSR); a renewal
+        # signed with the existing key is a PKCS#7 (MS-WCCE 2.2.2.6).
+        token.set(QName("ValueType"), value_type)  # type: ignore[arg-type]  # noqa: E501
 
         # EncodingType attribute (WS-Security Section 6.3):
         # Specifies how the binary data is encoded. Uses Base64 encoding
